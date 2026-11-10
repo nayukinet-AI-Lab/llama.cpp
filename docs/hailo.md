@@ -1,5 +1,7 @@
 # Hailo-10H backend (private experiment)
 
+[日本語](hailo.ja.md)
+
 Runs a Hailo-10H LLM HEF (e.g. the Qwen2.5-1.5B-Instruct HEF shipped with hailo-ollama) through the normal
 llama.cpp API. The transformer runs entirely on the accelerator; llama.cpp provides the tokenizer, the samplers
 and the sequence bookkeeping. Not intended for upstream.
