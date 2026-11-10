@@ -1,5 +1,7 @@
 #include "llama-memory-hailo.h"
 
+#include <stdexcept>
+
 #include "llama-impl.h"
 #include "llama-io.h"
 
@@ -129,18 +131,22 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_memory_hailo::memory_breakdow
     return {}; // the KV cache is on the accelerator
 }
 
+// The KV cache lives on the accelerator and cannot be saved or restored, so a saved prompt state is only a marker.
+// It must NOT be empty: the server compares the restored size with the saved size, and 0 == 0 would count as a
+// successful restore of a state that is not on the device (wrong output). Restoring therefore always fails, and
+// the server falls back to re-processing the prompt.
 void llama_memory_hailo::state_write(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) const {
-    GGML_UNUSED(io);
     GGML_UNUSED(seq_id);
     GGML_UNUSED(flags);
-    LLAMA_LOG_WARN("%s: saving the state is not supported by the Hailo backend\n", __func__);
+    const uint32_t marker = 0x4c494148; // "HAIL"
+    io.write(&marker, sizeof(marker));
 }
 
 void llama_memory_hailo::state_read(llama_io_read_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
     GGML_UNUSED(io);
     GGML_UNUSED(seq_id);
     GGML_UNUSED(flags);
-    LLAMA_LOG_WARN("%s: loading the state is not supported by the Hailo backend\n", __func__);
+    throw std::runtime_error("restoring the state is not supported by the Hailo backend (the KV cache is on the device)");
 }
 
 //

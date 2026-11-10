@@ -36,7 +36,7 @@ Checked with `scripts/hailo-server-smoke.sh` (load ~50 s, decode ~6.7 tok/s):
 - a prompt longer than 2048 tokens is rejected with HTTP 400 `exceed_context_size_error`; a generation that reaches the
   limit stops with `finish_reason: "length"` (no context shift), and the server stays healthy.
 
-## Limits (measured: Raspberry Pi 5 8GB, HailoRT 5.3.0)
+## Limits (measured: Raspberry Pi 5 8GB, HailoRT 5.3.0 / 5.5.0)
 - **Host memory**: the stock libhailort allocates the HEF twice per network group: loading takes ~25 s, peaks at ~6.9 GB and stays at ~4.5 GB resident.
   **The patched libhailort in the PoC repo (`patches/`) cuts this to a ~2.4 GB peak, ~2.3 GB steady (one HEF) and ~12 s load**
   (select it with `LD_LIBRARY_PATH`; the system hailort is untouched). In both cases use a memory watchdog / cgroup cap
@@ -44,4 +44,15 @@ Checked with `scripts/hailo-server-smoke.sh` (load ~50 s, decode ~6.7 tok/s):
 - One sequence (seq_id 0), n_ctx <= 2048 (the device KV size). Going past it corrupts the output, so it is refused.
 - Only the last token of a batch has logits; embeddings input, state save/load, context shift, seq_cp are unsupported.
 - Greedy/sampled with llama.cpp samplers (logits come back as float32): ~6.7 tok/s decode, TTFT ~0.4 s for a short prompt.
-- Qwen2-style HEFs only (Qwen2.5). Other families need the HailoRT 5.5 pre-processing.
+- State save/restore is unsupported: the server's prompt cache may try to save, but a restore always fails and the prompt is re-processed
+  (a `failed to restore state` log line is expected).
+
+## Gemma4-E2B (needs HailoRT 5.5.0)
+The Gemma4-E2B HEF (`https://dev-public.hailo.ai/v5.5.0/blob/Gemma4-E2B-Instruct.hef`, 3.34 GB) works too.
+- **Host library, driver and firmware must all be 5.5.0** (apt only has 5.3.0). Build libhailort 5.5.0 with the PoC repo's patch and pass
+  `-DHAILORT_LIBRARY=... -DHAILORT_INCLUDE_DIR=...` to CMake. After the update, the system's 5.3.0 hailort tools fail with a version mismatch.
+- Stub GGUF: `scripts/hailo-make-stub-gguf.py models/ggml-vocab-gemma-4.gguf <HEF> gemma4-e2b-hailo.gguf --n-embd 1536 --n-head 8 --n-head-kv 1`.
+  Use `llama-server --jinja` for the chat template (Gemma4 puts its thinking into `reasoning_content`, so give `max_tokens` some room).
+- Measured (Pi 5, patched libhailort 5.5.0): ~21 s load, lowest MemAvailable while loading ~3.7 GB, ~5.5 tok/s decode, TTFT ~0.5 s (17-20 tokens).
+  Context 2048 (sliding window 512 + full attention). Rollback is bit-exact as with Qwen (`tests rollback` 10/10).
+- Supported: Qwen2.5 and Gemma4-E2B HEFs. Other families are untested.
