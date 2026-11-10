@@ -7,7 +7,7 @@
 
 #include <limits>
 
-llama_memory_hailo::llama_memory_hailo(uint32_t n_ctx) : n_ctx_(n_ctx) {}
+llama_memory_hailo::llama_memory_hailo(uint32_t n_ctx, std::shared_ptr<llama_hailo> hailo) : n_ctx_(n_ctx), hailo_(std::move(hailo)) {}
 
 llama_memory_context_ptr llama_memory_hailo::init_batch(llama_batch_allocr & balloc, uint32_t n_ubatch, bool embd_all) {
     GGML_UNUSED(embd_all);
@@ -77,11 +77,18 @@ bool llama_memory_hailo::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1)
         return true; // nothing to remove
     }
 
-    // only a tail can be removed: the on-device KV cache is a stack (update_cache_offset)
     if (p1 <= pos_max) {
-        return false;
+        // a middle range (context shift, cache reuse): the device KV cache is a stack with the old positions baked
+        // in, so the edit is recorded and the next evaluation re-evaluates what follows the removed range
+        if (!hailo_ || !llama_hailo_seq_rm(hailo_.get(), p0, p1)) {
+            return false;
+        }
+        pending_shift_ = p1 - p0;
+        pos_max -= p1 - p0;
+        return true;
     }
 
+    // a tail: the device is rolled back by the next evaluation
     pos_max = p0 - 1;
     return true;
 }
@@ -105,9 +112,10 @@ void llama_memory_hailo::seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1
     GGML_UNUSED(seq_id);
     GGML_UNUSED(p0);
     GGML_UNUSED(p1);
-    if (shift != 0) {
-        LLAMA_LOG_WARN("%s: not supported by the Hailo backend\n", __func__);
+    if (shift != 0 && shift != -pending_shift_) {
+        LLAMA_LOG_WARN("%s: only the renumbering that follows a removed range is supported by the Hailo backend\n", __func__);
     }
+    pending_shift_ = 0; // positions were already renumbered by the removal
 }
 
 void llama_memory_hailo::seq_div(llama_seq_id seq_id, llama_pos p0, llama_pos p1, int d) {
