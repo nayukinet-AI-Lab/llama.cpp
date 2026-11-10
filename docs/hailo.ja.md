@@ -41,11 +41,22 @@ build-hailo/bin/llama-completion -m qwen2.5-1.5b-hailo.gguf -cnv -sys "You are a
 - 2048 トークンを超えるプロンプトは HTTP 400（`exceed_context_size_error`）で拒否されます。
   生成中に上限へ達した場合は `finish_reason: "length"` で止まり（コンテキストシフトはなし）、サーバーは健全なままです。
 
-## 制約（実測: Raspberry Pi 5 8GB、HailoRT 5.3.0）
+## 制約（実測: Raspberry Pi 5 8GB、HailoRT 5.3.0 / 5.5.0）
 - **ホストメモリ**: 標準の libhailort は HEF を network group ごとに二重に確保するため、ロードに約 25 秒かかり、ピークは約 6.9GB、ロード後も約 4.5GB が常駐します。
   **PoC リポジトリの `patches/` にあるパッチ版 libhailort を使うと、ピーク約 2.4GB、定常 約 2.3GB（HEF 1 つ分）、ロード約 12 秒に下がります**（`LD_LIBRARY_PATH` で指定。システムの hailort は変更しません）。
   どちらの場合も、メモリ監視と cgroup の上限（`safe-run.sh`、`run-capped.sh`）を使ってください。hailo-ollama とは、メモリの面で同時に動かせません。
 - シーケンスは 1 つ（seq_id 0）、n_ctx は 2048 以下（デバイスの KV サイズ）。超えると出力が壊れるため、拒否します。
 - logits が得られるのはバッチの最後のトークンだけです。embeddings 入力、状態の保存と復元、コンテキストシフト、`seq_cp` は未対応です。
 - サンプリングは llama.cpp のサンプラーで行います（logits は float32 で返る）。デコード約 6.7 tok/s、短いプロンプトの TTFT は約 0.4 秒です。
-- 対応は Qwen2 系の HEF（Qwen2.5）だけです。ほかのモデル系列は、HailoRT 5.5 の前処理が必要になります。
+- 状態の保存と復元は未対応です。サーバーのプロンプトキャッシュが保存を試みても、復元は必ず失敗として扱い、プロンプトを再処理します（`failed to restore state` のログは正常な動作です）。
+
+## Gemma4-E2B（HailoRT 5.5.0 が必要）
+Gemma4-E2B の HEF（`https://dev-public.hailo.ai/v5.5.0/blob/Gemma4-E2B-Instruct.hef`、3.34GB）も動きます。
+- **ホスト・ドライバ・ファームウェアを 5.5.0 に揃える必要があります**（apt には 5.3.0 までしかありません）。5.5.0 の libhailort は
+  PoC リポジトリのパッチを当ててビルドし、`-DHAILORT_LIBRARY=... -DHAILORT_INCLUDE_DIR=...` で llama.cpp に指定します。
+  更新すると、システムの hailort 5.3.0 のツールはバージョン不一致で動かなくなります。
+- スタブ GGUF: `scripts/hailo-make-stub-gguf.py models/ggml-vocab-gemma-4.gguf <HEF> gemma4-e2b-hailo.gguf --n-embd 1536 --n-head 8 --n-head-kv 1`
+  を実行します。`llama-server --jinja` でチャットテンプレート（Gemma4 は `reasoning_content` に思考を出すので、`max_tokens` は多めに）が使えます。
+- 実測（Pi 5、パッチ版 libhailort 5.5.0）: ロード約 21 秒、ロード中の空きメモリ最低 約 3.7GB、デコード約 5.5 tok/s、TTFT 約 0.5 秒（17〜20 トークン）。
+  コンテキストは 2048（sliding window 512 + 全体）。ロールバックは Qwen と同様にビット一致（`tests rollback` 10/10）。
+- 対応は Qwen2.5 と Gemma4-E2B の HEF です。ほかのモデル系列は未確認です。
