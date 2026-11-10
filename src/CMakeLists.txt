@@ -33,6 +33,8 @@ set(LLAMA_CORE_SOURCES
     llama-memory-hybrid-iswa.cpp
     llama-memory-hybrid-idx.cpp
     llama-memory-recurrent.cpp
+    llama-memory-hailo.cpp
+    llama-hailo.cpp
     llama-mmap.cpp
     llama-model-loader.cpp
     llama-model-saver.cpp
@@ -71,6 +73,19 @@ target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
 
 find_package(Threads REQUIRED)
 target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads)
+
+# Hailo-10H (Raspberry Pi AI HAT+ 2) backend: the LLM HEF is driven through HailoRT (private experiment)
+option(LLAMA_HAILO "llama: enable the Hailo-10H LLM backend (needs HailoRT)" OFF)
+if (LLAMA_HAILO)
+    find_library(HAILORT_LIBRARY hailort REQUIRED)
+    find_path(HAILORT_INCLUDE_DIR hailo/hailort.hpp REQUIRED)
+    target_compile_definitions(llama PRIVATE LLAMA_HAILO)
+    target_link_libraries(llama PRIVATE ${HAILORT_LIBRARY})
+    set_source_files_properties(llama-hailo.cpp PROPERTIES
+        SKIP_UNITY_BUILD_INCLUSION ON
+        INCLUDE_DIRECTORIES "${HAILORT_INCLUDE_DIR};${CMAKE_CURRENT_SOURCE_DIR}/../vendor"
+        COMPILE_OPTIONS "-Wno-deprecated-declarations;-Wno-pedantic")
+endif()
 
 if (BUILD_SHARED_LIBS)
     set_target_properties(llama PROPERTIES POSITION_INDEPENDENT_CODE ON)

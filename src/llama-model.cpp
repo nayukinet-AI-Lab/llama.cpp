@@ -18,6 +18,7 @@
 #include "llama-memory-hybrid-iswa.h"
 #include "llama-memory-hybrid-idx.h"
 #include "llama-memory-recurrent.h"
+#include "llama-memory-hailo.h"
 
 #include "llama.h"
 #include "models/models.h"
@@ -172,6 +173,8 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
             return new llama_model_mamba2(params);
         case LLM_ARCH_MAPLE:
             return new llama_model_maple(params);
+        case LLM_ARCH_HAILO:
+            return new llama_model_hailo(params);
         case LLM_ARCH_JAMBA:
             return new llama_model_jamba(params);
         case LLM_ARCH_XVERSE:
@@ -2925,6 +2928,10 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params, 
     switch (arch) {
         // Models that need specific instantiation should be handled in the
         // switch statement
+        case LLM_ARCH_HAILO:
+            {
+                res = new llama_memory_hailo(hparams.n_ctx_train);
+            } break;
         case LLM_ARCH_BERT:
         case LLM_ARCH_JINA_BERT_V2:
         case LLM_ARCH_JINA_BERT_V3:
@@ -3659,6 +3666,7 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
         case LLM_ARCH_MPT:
         case LLM_ARCH_REFACT:
         case LLM_ARCH_BLOOM:
+        case LLM_ARCH_HAILO:
         case LLM_ARCH_MAMBA:
         case LLM_ARCH_MAMBA2:
         case LLM_ARCH_JAMBA:

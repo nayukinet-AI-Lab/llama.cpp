@@ -1,6 +1,7 @@
 #pragma once
 
 #include "llama-model.h"
+#include "llama-hailo.h"
 #include "llama-graph.h"
 #include "llama-model-loader.h"
 
@@ -1003,6 +1004,23 @@ struct llama_model_mamba2 : public llama_model_base {
     using graph = llama_model_mamba::graph;
 
     std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+};
+
+// Hailo-10H: the whole transformer runs on the accelerator (see llama-hailo.h)
+struct llama_model_hailo : public llama_model_base {
+    llama_model_hailo(const struct llama_model_params & params) : llama_model_base(params) {}
+    void load_arch_hparams(llama_model_loader & ml) override;
+    void load_arch_tensors(llama_model_loader & ml) override;
+
+    struct graph : public llm_graph_context {
+        graph(const llm_graph_params & params);
+    };
+
+    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+
+    // owned by the model; created in load_arch_tensors()
+    std::shared_ptr<llama_hailo> hailo;
+    std::string hef_path;
 };
 
 struct llama_model_maple : public llama_model_base {

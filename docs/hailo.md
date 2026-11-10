@@ -1,0 +1,35 @@
+# Hailo-10H backend (private experiment)
+
+Runs a Hailo-10H LLM HEF (e.g. the Qwen2.5-1.5B-Instruct HEF shipped with hailo-ollama) through the normal
+llama.cpp API. The transformer runs entirely on the accelerator; llama.cpp provides the tokenizer, the samplers
+and the sequence bookkeeping. Not intended for upstream.
+
+Design, measurements and the PoC: `docs/hailo-10h-backend-research.md` and https://github.com/nayukinet-AI-Lab/hailo-llm-poc (private).
+
+## How it works
+| Part | File |
+|---|---|
+| `LLM_ARCH_HAILO` ("hailo"), GGUF key `hailo.hef_path` | `src/llama-arch.*` |
+| model: loads the HEF at load time, graph = one `ggml_custom_4d` op (tokens, positions -> logits of the last token) | `src/models/hailo.cpp` |
+| memory: tracks the sequence length only; the KV cache is on the device. Prefix reuse = `llama_memory_seq_rm(0, p, -1)`, the device is rolled back lazily by the next eval | `src/llama-memory-hailo.*` |
+| HailoRT driver (pre-processing port, prefill/tbt switching, rollback) behind an opaque handle | `src/llama-hailo.*`, `src/hailo/hailo_llm.hpp` |
+| tensor-less GGUF generator (tokenizer + HEF path) | `scripts/hailo-make-stub-gguf.py` |
+
+## Build and run
+```sh
+cmake -S . -B build-hailo -DLLAMA_HAILO=ON -DCMAKE_BUILD_TYPE=Release   # needs libhailort + headers
+cmake --build build-hailo --target llama-completion -j3
+
+python3 scripts/hailo-make-stub-gguf.py models/ggml-vocab-qwen2.gguf \
+    /usr/share/hailo-ollama/models/blob/sha256_5310176848638505fbc28add04ba60c97abe345cdb0ec7e3b8ffaa4b0a8c65dd qwen2.5-1.5b-hailo.gguf
+build-hailo/bin/llama-completion -m qwen2.5-1.5b-hailo.gguf -cnv -sys "You are a helpful assistant." -c 2048 --temp 0
+```
+`$LLAMA_HAILO_HEF` overrides the HEF path stored in the GGUF.
+
+## Limits (measured: Raspberry Pi 5 8GB, HailoRT 5.3.0)
+- **Host memory**: loading takes ~25 s, peaks at ~6.9 GB and stays at ~4.5 GB resident. Do not run anything else heavy;
+  use a memory watchdog / cgroup cap (see the PoC repo: `safe-run.sh`, `run-capped.sh`). hailo-ollama cannot run at the same time.
+- One sequence (seq_id 0), n_ctx <= 2048 (the device KV size). Going past it corrupts the output, so it is refused.
+- Only the last token of a batch has logits; embeddings input, state save/load, context shift, seq_cp are unsupported.
+- Greedy/sampled with llama.cpp samplers (logits come back as float32): ~6.7 tok/s decode, TTFT ~0.4 s for a short prompt.
+- Qwen2-style HEFs only (Qwen2.5). Other families need the HailoRT 5.5 pre-processing.
