@@ -23,6 +23,19 @@ guidance (formatting, naming, minimal diffs) is still a good default.
 - GitHub Actions is **disabled** on the private repo on purpose (the org's self-hosted runners belong to other repos;
   do not touch org-level runner or Actions settings). Run builds/tests locally.
 
+## Traceability: record work in Issues
+Every piece of work is tracked in an Issue of the private repo (`gh ... -R nayukinet-AI-Lab/llama.cpp`).
+- Before starting something new, make sure an Issue exists; if not, create one (what / why / checklist, in Japanese).
+  Ideas and follow-ups found during work also go into Issues instead of being lost in chat.
+- Branch: `hailo/issue-<N>-<short-topic>`. Commit messages and the PR body mention `#<N>`; the PR says `Closes #<N>`.
+- Post findings, measurements and decisions as Issue comments (not only in the PR), including failures and dead ends.
+- Plan first: for non-trivial work, state the plan (files, risks, how it will be tested) and wait for the user's go-ahead
+  before implementing. Small doc fixes can go straight to a PR.
+- Anything that loads the HEF on the Pi: tell the user what will run and the expected memory use before running it.
+- Quality gate (Actions is off, so run locally): the build passes; for backend changes also run the PoC repo's
+  `tests rollback` and `scripts/hailo-server-smoke.sh`. Report the results in the PR.
+- Docs and Issues are written in Japanese; keep this file in English.
+
 ## Commits
 - Author: `yohei tamai <tamai@ange.ne.jp>` (check `git config user.email`). Do not use the company or noreply address.
 - Do not commit the user's untracked files (`alice-*.sh`, `bin/`, ...) or build directories; stage files explicitly.
