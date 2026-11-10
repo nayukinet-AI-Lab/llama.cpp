@@ -26,6 +26,14 @@ build-hailo/bin/llama-completion -m qwen2.5-1.5b-hailo.gguf -cnv -sys "You are a
 ```
 `$LLAMA_HAILO_HEF` overrides the HEF path stored in the GGUF.
 
+## llama-server
+`llama-server -m qwen2.5-1.5b-hailo.gguf -c 2048 -np 1 --no-warmup` works (use `-np 1`: the device holds one sequence).
+Checked with `scripts/hailo-server-smoke.sh` (load ~50 s, decode ~6.7 tok/s):
+- multi-turn requests reuse the device KV cache (`cache_n` = common prefix; identical output with `cache_prompt` on/off);
+- concurrent requests are queued behind the single slot and all complete; streaming works;
+- a prompt longer than 2048 tokens is rejected with HTTP 400 `exceed_context_size_error`; a generation that reaches the
+  limit stops with `finish_reason: "length"` (no context shift), and the server stays healthy.
+
 ## Limits (measured: Raspberry Pi 5 8GB, HailoRT 5.3.0)
 - **Host memory**: loading takes ~25 s, peaks at ~6.9 GB and stays at ~4.5 GB resident. Do not run anything else heavy;
   use a memory watchdog / cgroup cap (see the PoC repo: `safe-run.sh`, `run-capped.sh`). hailo-ollama cannot run at the same time.
