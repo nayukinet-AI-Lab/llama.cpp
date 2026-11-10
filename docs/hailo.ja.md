@@ -42,9 +42,9 @@ build-hailo/bin/llama-completion -m qwen2.5-1.5b-hailo.gguf -cnv -sys "You are a
   生成中に上限へ達した場合は `finish_reason: "length"` で止まり（コンテキストシフトはなし）、サーバーは健全なままです。
 
 ## 制約（実測: Raspberry Pi 5 8GB、HailoRT 5.3.0）
-- **ホストメモリ**: ロードに約 25 秒かかり、ピークは約 6.9GB、ロード後も約 4.5GB が常駐します。
-  ほかの重い処理は同時に動かさないでください。メモリ監視と cgroup の上限を使うこと（PoC リポジトリの `safe-run.sh`、`run-capped.sh`）。
-  hailo-ollama と同時には動かせません。
+- **ホストメモリ**: 標準の libhailort は HEF を network group ごとに二重に確保するため、ロードに約 25 秒かかり、ピークは約 6.9GB、ロード後も約 4.5GB が常駐します。
+  **PoC リポジトリの `patches/` にあるパッチ版 libhailort を使うと、ピーク約 2.4GB、定常 約 2.3GB（HEF 1 つ分）、ロード約 12 秒に下がります**（`LD_LIBRARY_PATH` で指定。システムの hailort は変更しません）。
+  どちらの場合も、メモリ監視と cgroup の上限（`safe-run.sh`、`run-capped.sh`）を使ってください。hailo-ollama とは、メモリの面で同時に動かせません。
 - シーケンスは 1 つ（seq_id 0）、n_ctx は 2048 以下（デバイスの KV サイズ）。超えると出力が壊れるため、拒否します。
 - logits が得られるのはバッチの最後のトークンだけです。embeddings 入力、状態の保存と復元、コンテキストシフト、`seq_cp` は未対応です。
 - サンプリングは llama.cpp のサンプラーで行います（logits は float32 で返る）。デコード約 6.7 tok/s、短いプロンプトの TTFT は約 0.4 秒です。
