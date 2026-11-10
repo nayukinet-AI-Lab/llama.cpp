@@ -1,0 +1,51 @@
+# Hailo-10H バックエンド（私的な実験）
+
+[English](hailo.md)
+
+Hailo-10H 用の LLM の HEF（例: hailo-ollama に同梱の Qwen2.5-1.5B-Instruct）を、通常の llama.cpp の API から動かします。
+Transformer の計算はすべてアクセラレータ側で行い、llama.cpp はトークナイザ、サンプラー、シーケンスの管理を担当します。
+上流（公式）への提出は想定していません。
+
+設計・計測結果・PoC は `docs/hailo-10h-backend-research.md` と、
+https://github.com/nayukinet-AI-Lab/hailo-llm-poc（private）にあります。
+
+## 仕組み
+| 部品 | ファイル |
+|---|---|
+| `LLM_ARCH_HAILO`（"hailo"）、GGUF キー `hailo.hef_path` | `src/llama-arch.*` |
+| モデル: ロード時に HEF を開く。グラフは `ggml_custom_4d` 1 つだけ（トークンと位置を受け取り、最後のトークンの logits を返す） | `src/models/hailo.cpp` |
+| メモリ: シーケンス長だけを管理する（KV キャッシュ本体はデバイス側）。プレフィックスの再利用は `llama_memory_seq_rm(0, p, -1)`。デバイスは次の評価時に遅延して巻き戻す | `src/llama-memory-hailo.*` |
+| HailoRT のドライバ（前処理の移植、prefill/tbt の切り替え、巻き戻し）。不透明ハンドルの裏に隠している | `src/llama-hailo.*`, `src/hailo/hailo_llm.hpp` |
+| テンソルなし GGUF の生成スクリプト（トークナイザ＋ HEF のパス） | `scripts/hailo-make-stub-gguf.py` |
+
+## ビルドと実行
+```sh
+cmake -S . -B build-hailo -DLLAMA_HAILO=ON -DCMAKE_BUILD_TYPE=Release   # libhailort とヘッダが必要
+cmake --build build-hailo --target llama-completion -j3
+
+python3 scripts/hailo-make-stub-gguf.py models/ggml-vocab-qwen2.gguf \
+    /usr/share/hailo-ollama/models/blob/sha256_5310176848638505fbc28add04ba60c97abe345cdb0ec7e3b8ffaa4b0a8c65dd qwen2.5-1.5b-hailo.gguf
+build-hailo/bin/llama-completion -m qwen2.5-1.5b-hailo.gguf -cnv -sys "You are a helpful assistant." -c 2048 --temp 0
+```
+環境変数 `$LLAMA_HAILO_HEF` で、GGUF に書かれた HEF のパスを上書きできます。
+
+**実機で動かすときの注意**: ロード時のメモリが大きいので、PoC リポジトリの `safe-run.sh`（メモリ監視）と
+`run-capped.sh`（cgroup の上限）経由で実行してください。詳しくは `CLAUDE.md` を参照。
+
+## llama-server
+`llama-server -m qwen2.5-1.5b-hailo.gguf -c 2048 -np 1 --no-warmup` で動きます
+（デバイスが持てるシーケンスは 1 つなので `-np 1` にします）。
+`scripts/hailo-server-smoke.sh` で確認済みです（ロード約 50 秒、デコード約 6.7 tok/s）。
+- 複数ターンのリクエストで、デバイスの KV キャッシュを再利用します（`cache_n` が共通プレフィックスの長さ。`cache_prompt` の有無で出力は同一）。
+- 同時リクエストは、1 つしかないスロットの後ろで順番待ちになり、すべて完了します。ストリーミングも動きます。
+- 2048 トークンを超えるプロンプトは HTTP 400（`exceed_context_size_error`）で拒否されます。
+  生成中に上限へ達した場合は `finish_reason: "length"` で止まり（コンテキストシフトはなし）、サーバーは健全なままです。
+
+## 制約（実測: Raspberry Pi 5 8GB、HailoRT 5.3.0）
+- **ホストメモリ**: ロードに約 25 秒かかり、ピークは約 6.9GB、ロード後も約 4.5GB が常駐します。
+  ほかの重い処理は同時に動かさないでください。メモリ監視と cgroup の上限を使うこと（PoC リポジトリの `safe-run.sh`、`run-capped.sh`）。
+  hailo-ollama と同時には動かせません。
+- シーケンスは 1 つ（seq_id 0）、n_ctx は 2048 以下（デバイスの KV サイズ）。超えると出力が壊れるため、拒否します。
+- logits が得られるのはバッチの最後のトークンだけです。embeddings 入力、状態の保存と復元、コンテキストシフト、`seq_cp` は未対応です。
+- サンプリングは llama.cpp のサンプラーで行います（logits は float32 で返る）。デコード約 6.7 tok/s、短いプロンプトの TTFT は約 0.4 秒です。
+- 対応は Qwen2 系の HEF（Qwen2.5）だけです。ほかのモデル系列は、HailoRT 5.5 の前処理が必要になります。
