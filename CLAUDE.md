@@ -55,6 +55,9 @@ The Pi has 8 GB RAM. Loading the HEF peaks at ~6.9 GB (≈4.5 GB stay resident) 
 - **Always** run Hailo jobs through the PoC repo's wrappers, from `/home/tamai/develop/hailo-llm-poc`:
   `SAFE_RUN_PATTERN="<exe name>" ./safe-run.sh -m 150 -t <sec> -- ./run-capped.sh 6G -- <command>`
   (`safe-run.sh` = memory watchdog, `run-capped.sh` = `sudo systemd-run` cgroup cap; passwordless sudo is set up).
+- Prefer the patched libhailort (`patches/` in the PoC repo; build in `/home/tamai/develop/hailort-build`): add
+  `-- env LD_LIBRARY_PATH=/home/tamai/develop/hailort-build/build/hailort/libhailort/src <command>` to the wrapper.
+  Peak host memory drops from ~6.9 GB to ~2.4 GB for Qwen2.5-1.5B. Keep the wrappers anyway.
 - Only one HEF-loading process at a time; hailo-ollama must not be running. Check with `pgrep -a 'hailo|llama'`.
 - Never run two model loads in parallel, never run builds with more than `-j3` while a model is loaded.
 - Context is limited to 2048 tokens on the device; going past it corrupts the output.

@@ -37,8 +37,10 @@ Checked with `scripts/hailo-server-smoke.sh` (load ~50 s, decode ~6.7 tok/s):
   limit stops with `finish_reason: "length"` (no context shift), and the server stays healthy.
 
 ## Limits (measured: Raspberry Pi 5 8GB, HailoRT 5.3.0)
-- **Host memory**: loading takes ~25 s, peaks at ~6.9 GB and stays at ~4.5 GB resident. Do not run anything else heavy;
-  use a memory watchdog / cgroup cap (see the PoC repo: `safe-run.sh`, `run-capped.sh`). hailo-ollama cannot run at the same time.
+- **Host memory**: the stock libhailort allocates the HEF twice per network group: loading takes ~25 s, peaks at ~6.9 GB and stays at ~4.5 GB resident.
+  **The patched libhailort in the PoC repo (`patches/`) cuts this to a ~2.4 GB peak, ~2.3 GB steady (one HEF) and ~12 s load**
+  (select it with `LD_LIBRARY_PATH`; the system hailort is untouched). In both cases use a memory watchdog / cgroup cap
+  (`safe-run.sh`, `run-capped.sh`). hailo-ollama cannot run at the same time (memory).
 - One sequence (seq_id 0), n_ctx <= 2048 (the device KV size). Going past it corrupts the output, so it is refused.
 - Only the last token of a batch has logits; embeddings input, state save/load, context shift, seq_cp are unsupported.
 - Greedy/sampled with llama.cpp samplers (logits come back as float32): ~6.7 tok/s decode, TTFT ~0.4 s for a short prompt.
