@@ -34,7 +34,12 @@ Checked with `scripts/hailo-server-smoke.sh` (load ~50 s, decode ~6.7 tok/s):
 - multi-turn requests reuse the device KV cache (`cache_n` = common prefix; identical output with `cache_prompt` on/off);
 - concurrent requests are queued behind the single slot and all complete; streaming works;
 - a prompt longer than 2048 tokens is rejected with HTTP 400 `exceed_context_size_error`; a generation that reaches the
-  limit stops with `finish_reason: "length"` (no context shift), and the server stays healthy.
+  limit stops with `finish_reason: "length"` by default, and the server stays healthy.
+- **Context shift**: with `--context-shift` (and `n_keep` in the request to keep the head) the server can drop a middle range at the limit
+  and go on. The device KV cache has the old positions baked into its keys and cannot be compacted, so every shift re-prefills the
+  part that is kept on the device (~77 tok/s: ~13 s for 1000 kept tokens, once per ~1000 generated tokens). The result is bit-exact
+  with evaluating the edited sequence from scratch (PoC `shifttest`, Qwen2.5 and Gemma4; a `-c 600` server generated 1100 tokens
+  across two shifts).
 
 ## Limits (measured: Raspberry Pi 5 8GB, HailoRT 5.3.0 / 5.5.0)
 - **Host memory**: the stock libhailort allocates the HEF twice per network group: loading takes ~25 s, peaks at ~6.9 GB and stays at ~4.5 GB resident.
@@ -42,7 +47,7 @@ Checked with `scripts/hailo-server-smoke.sh` (load ~50 s, decode ~6.7 tok/s):
   (select it with `LD_LIBRARY_PATH`; the system hailort is untouched). In both cases use a memory watchdog / cgroup cap
   (`safe-run.sh`, `run-capped.sh`). hailo-ollama cannot run at the same time (memory).
 - One sequence (seq_id 0), n_ctx <= 2048 (the device KV size). Going past it corrupts the output, so it is refused.
-- Only the last token of a batch has logits; embeddings input, state save/load, context shift, seq_cp are unsupported.
+- Only the last token of a batch has logits; embeddings input, state save/load and seq_cp are unsupported.
 - Greedy/sampled with llama.cpp samplers (logits come back as float32): ~6.7 tok/s decode, TTFT ~0.4 s for a short prompt.
 - State save/restore is unsupported: the server's prompt cache may try to save, but a restore always fails and the prompt is re-processed
   (a `failed to restore state` log line is expected).

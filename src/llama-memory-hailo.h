@@ -3,22 +3,26 @@
 #include "llama-memory.h"
 #include "llama-batch.h"
 
+#include "llama-hailo.h"
+
+#include <memory>
 #include <vector>
 
 // Memory of the Hailo-10H backend.
 //
 // The real KV cache lives on the accelerator and is addressed only by position, so this class only tracks
-// the sequence length (single sequence, seq_id 0). Removing a tail of the sequence (seq_rm(0, p, -1)) is the
-// only supported edit: the device is rolled back lazily by the next evaluation (see llama_hailo_eval).
+// the sequence length (single sequence, seq_id 0). Edits (removing a tail or a middle range, for prefix reuse and
+// context shift) are applied to the device lazily by the next evaluation (see llama_hailo_eval): it is rolled back to
+// the prefix it still shares with the edited sequence and the rest is re-evaluated.
 class llama_memory_hailo : public llama_memory_i {
 public:
-    explicit llama_memory_hailo(uint32_t n_ctx);
+    llama_memory_hailo(uint32_t n_ctx, std::shared_ptr<llama_hailo> hailo);
 
     llama_memory_context_ptr init_batch(llama_batch_allocr & balloc, uint32_t n_ubatch, bool embd_all) override;
     llama_memory_context_ptr init_full() override;
     llama_memory_context_ptr init_update(llama_context * lctx, bool optimize) override;
 
-    bool get_can_shift() const override { return false; }
+    bool get_can_shift() const override { return true; }
 
     void clear(bool data) override;
 
@@ -43,6 +47,9 @@ public:
 
 private:
     uint32_t n_ctx_;
+    std::shared_ptr<llama_hailo> hailo_;
+    // tokens removed by the last middle seq_rm; the matching seq_add(-removed) only renumbers positions
+    llama_pos pending_shift_ = 0;
 };
 
 class llama_memory_hailo_context : public llama_memory_context_i {

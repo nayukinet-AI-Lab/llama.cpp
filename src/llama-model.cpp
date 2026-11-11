@@ -2930,7 +2930,7 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params, 
         // switch statement
         case LLM_ARCH_HAILO:
             {
-                res = new llama_memory_hailo(hparams.n_ctx_train);
+                res = new llama_memory_hailo(hparams.n_ctx_train, static_cast<const llama_model_hailo *>(this)->hailo);
             } break;
         case LLM_ARCH_BERT:
         case LLM_ARCH_JINA_BERT_V2:
