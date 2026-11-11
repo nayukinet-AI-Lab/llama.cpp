@@ -292,6 +292,7 @@ llama.cpp バックエンド（`LLM_ARCH_HAILO`）として実装し、Issue #3�
 | E2B 寸法 | hidden 1536、中間 6144、kv 1、head_dim 256（134M） | 分割失敗（`Automri finished with too many resources`） |
 | 標準 head_dim | hidden 2560、heads 20、kv 4、head_dim 128（258M） | 同上 |
 
+- 注意: この試験は **Gemma4 の構造ではなく、Gemma4 の寸法に合わせた Llama 型の層**で、量子化レシピも**コミュニティ版の既定レシピ**（小さなモデル向け）だった。つまり「Gemma4 だから失敗」とは言えず、寸法（hidden 1536 以上）かレシピのどちらか（または両方）が原因。Hailo 公式の Qwen2-1.5B 用レシピ（リポジトリの `recipes/` にある）で、公式 HEF のある Qwen2.5-1.5B を試す追加検証を Issue #16 で行う。
 - 公式 E2B と同じ寸法の 1 層（134M）すらコンパイルできないので、E4B 固有の問題ではなく、**現状の公開ツールチェーンでは hidden が約 1536 以上の層を扱えない**。コミュニティ版の実証範囲（hidden ≤ 288 が実機で正常、576 以上は精度劣化、24 層で分割エラー）とも整合する。公式の E2B/E4B は社内ツールチェーンで作られていると考えられる。
 - 仮に 1 層が通っても、Gemma4 固有の構造（PLE、KV 共有 18 層、全体アテンション head_dim 512、部分 RoPE、softcapping）は別途の ONNX 出力部と、5.5.0 のランタイム契約（config）の作り込みが要る。
 - デバイス側（Pi 5 の 8GB、HailoRT 5.5.0、前処理）は E2B の実績から E4B にも対応できる見込みで、HEF は 4〜5GB、デコードは 2.5〜3 tok/s 程度と見積もる。
@@ -303,6 +304,21 @@ llama.cpp バックエンド（`LLM_ARCH_HAILO`）として実装し、Issue #3�
 - **動かなかったもの**: `Qwen3-4B-Instruct-2507`（v5.5.0 で 5.66GB、v5.4.0 で 5.47GB）。`InferModel` 経由では、デバイスの `hailort_server` が OOM Kill される。原因は、`create_infer_model` が network group ごとに HEF 全体を送り、デバイス側で HEF が 2 つ分確保されること（デバイス RAM 8GB、予約を除いて約 7GB）。同じ HEF が公式の GenAI API（HEF を 1 回だけ送る）では動いたので、HEF 自体は正常。目安として、**このバックエンドの対象は HEF が約 3.5GB 以下のモデル**（Gemma4-E2B の 3.34GB は 2 倍で約 6.7GB となり、ぎりぎり収まる）。
 - Qwen3.5 は公式 HEF が公開されていない。
 - **LoRA は付けられない**: HailoRT の `lora_name` は、HEF にコンパイル済みの別 network group（`<lora_name>__prefill` / `__tbt`）を選ぶだけで、実行時にアダプタを渡す口はない。手元の公式 HEF に LoRA 用の枠もない。LoRA を載せるには DFC での再コンパイルが必要で、DFC 5.3.0 では 1 層もコンパイルできなかった（10.2）。橘ありすのデータ（`arisu_chan_*.jsonl`）による LoRA の作成と装着は、条件に合わないため実施していない。
+
+#### デバイス側の二重確保と、ファームウェアにパッチを当てられるか（Issue #14 の補足）
+- **ホスト側の二重確保（Issue #4）とは別の問題**。ホスト側（libhailort が HEF を network group ごとに読み直してコピーする）は、HEF を 1 回だけ読んで共有するパッチで解消済み。今回のは、**Hailo デバイス内部の Linux（`hailort_server`）の RAM**（8GB、予約を除いて約 7GB）の話。
+- 根拠: `VDeviceHrpcClient::create_infer_model(path, name)` は、呼び出しのたびに HEF 全体をデバイスへ送る。サーバー側の `VDeviceCreateInferModelHandler::parse_request` は、送られるたびに HEF と同じ大きさの DMA バッファを確保し、`Hef` として保持し続ける（`vdevice->create_infer_model(m_hef_buffer, m_name)`）。1 つの LLM は `__prefill` と `__tbt` で 2 回呼ぶので、デバイス側に HEF が 2 つ分ある。
+  - Qwen3-4B（5.66GB）: `hailortcli logs runtime` に `Out of memory: Killed process (hailort_server) ... shmem-rss:7071188kB` と出る（v5.4.0 の 5.47GB でも同じ）。
+  - Gemma4-E2B（3.34GB）は 2 倍で約 6.7GB となり、約 7GB にぎりぎり収まる。Qwen3-VL-2B（2.96GB）は余裕。
+  - 公式の GenAI API（`hailort::genai::LLM`）は HEF を 1 回だけ送り、サーバー側で 1 つの `Hef` から両方を作るので、同じ 5.66GB の HEF が動く（ロード 21 秒）。
+  - 注意: 「2 つ分」はソースの読解と OOM 時の数字からの推定で、デバイスのメモリを直接測ったものではない。
+- **ホスト側のパッチでは直せない**。ホストが HEF を 1 回しか読まなくても、送信は network group ごとに行われ、サーバーは受け取った分を確保する。
+- **ファームウェアへのパッチは現実的でない**（判断）:
+  - `/lib/firmware/hailo/hailo10h/` の中身は、`fitImage`（カーネル、12MB）、`image-fs`（ルートファイルシステム、ext2、101MB）、`scu_fw.bin`、署名済みの `u-boot-*.dtb.signed`、`customer_certificate.bin`。`hailort_server` は `image-fs` の中にあると考えられる。
+  - `fitImage` には `sha256,rsa3072` の署名があり、ブートの鎖が署名で守られている。改変したイメージは起動しない可能性が高く、壊すとデバイスが起動しなくなる恐れもある。
+  - `hailort_server` のソースは公開されているが、デバイスに載せる手段は、署名されたイメージをドライバ経由で書き込む方法だけ。
+  - 確認していないこと: `image-fs` の書き換えで署名が通るか、署名なしの開発用ブートがあるか、署名検証の厳密さ。これらを調べるのは、ブートの保護を回避する方向の作業になるので行っていない。
+- **パッチなしで使える手**: ① HEF が約 3.5GB 以下のモデルを使う（現状の線引き）。② 大きいモデルは公式の GenAI API（hailo-ollama）で使う（logits は取れない）。③ Hailo に報告する（「`create_infer_model` を network group ごとに呼ぶと、デバイス側で HEF が network group の数だけ確保される。同じ HEF は共有してほしい」）。直せるのは Hailo だけ。
 
 ### 10.4 残っている課題
 - HEF のロード時間が公式値（12.5 秒）より長い（Gemma4: 20.6 秒。ディスク読み込みが支配的）。
