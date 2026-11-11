@@ -52,6 +52,15 @@ Checked with `scripts/hailo-server-smoke.sh` (load ~50 s, decode ~6.7 tok/s):
 - State save/restore is unsupported: the server's prompt cache may try to save, but a restore always fails and the prompt is re-processed
   (a `failed to restore state` log line is expected).
 
+## Qwen3 family (verified with HailoRT 5.5.0)
+- `https://dev-public.hailo.ai/v5.5.0/blob/Qwen3-1.7B-Instruct.hef` (2.96 GB) reports `model_name` **`Qwen3-VL-2B-Instruct`** (the language part). It has the Qwen2.5 layout, so the PoC pre-processing runs unchanged.
+  Stub GGUF: `scripts/hailo-make-stub-gguf.py models/ggml-vocab-qwen2.gguf <HEF> out.gguf --n-embd 2048 --n-head 16 --n-head-kv 8`.
+- Measured (Pi 5, patched libhailort 5.5.0): load ~21 s, TTFT ~0.6 s (42 tokens), decode ~4.7 tok/s. `tests rollback` and `shifttest` are bit-exact (`max|dlogit|=0.0000`); the server smoke test passes.
+- **Qwen3-4B-Instruct-2507 (5.66 GB) does not run with this backend.** Through `InferModel` the HEF is sent to the device once per network group, so `hailort_server` on the device holds two copies and is OOM-killed
+  (visible in `hailortcli logs runtime`; it recovers by itself). The official GenAI API (hailo-ollama) sends the HEF once and runs the same file. Rule of thumb: HEFs up to ~3.5 GB.
+- No official Qwen3.5 HEF exists.
+- **LoRA adapters cannot be attached.** A Hailo LoRA is an extra network group (`<lora_name>__prefill` / `__tbt`) compiled into the HEF by the DFC; there is no runtime path for an adapter file.
+
 ## Gemma4-E2B (needs HailoRT 5.5.0)
 The Gemma4-E2B HEF (`https://dev-public.hailo.ai/v5.5.0/blob/Gemma4-E2B-Instruct.hef`, 3.34 GB) works too.
 - **Host library, driver and firmware must all be 5.5.0** (apt only has 5.3.0). Build libhailort 5.5.0 with the PoC repo's patch and pass
@@ -60,5 +69,5 @@ The Gemma4-E2B HEF (`https://dev-public.hailo.ai/v5.5.0/blob/Gemma4-E2B-Instruct
   Use `llama-server --jinja` for the chat template (Gemma4 puts its thinking into `reasoning_content`, so give `max_tokens` some room).
 - Measured (Pi 5, patched libhailort 5.5.0): ~21 s load, lowest MemAvailable while loading ~3.7 GB, ~5.5 tok/s decode, TTFT ~0.5 s (17-20 tokens).
   Context 2048 (sliding window 512 + full attention). Rollback is bit-exact as with Qwen (`tests rollback` 10/10).
-- Supported: Qwen2.5 and Gemma4-E2B HEFs. Other families are untested.
+- Supported: Qwen2.5, Qwen3-VL-2B (language part) and Gemma4-E2B HEFs. Other families are untested.
 - **Gemma4-E4B is not supported**: no official HEF is published, and building one with DFC 5.3.0 failed even for a single layer (also at E2B's dimensions); see section 10 of `docs/hailo-10h-backend-research.md` (Japanese) and Issue #12. If an official HEF appears, the E2B procedure should apply.

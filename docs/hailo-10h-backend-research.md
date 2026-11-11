@@ -298,9 +298,15 @@ llama.cpp バックエンド（`LLM_ARCH_HAILO`）として実装し、Issue #3�
 
 **再開の条件**: 公式の E4B HEF が公開される、または DFC の新版が GenAI/Gemma4 に対応する。公開されたら `hefinfo55` で構造を確認し、E2B と同じ手順でスタブ GGUF を作って試す。
 
-### 10.3 残っている課題
+### 10.3 Qwen3 系と LoRA（Issue #14、2026-11-12）
+- **動いたもの**: 公式 `Qwen3-1.7B-Instruct.hef`（v5.5.0、2.96GB）。中身は **Qwen3-VL-2B の言語部分**で、Qwen2.5 と同じ構造のため PoC の前処理を変えずに動いた。デコード 約 4.7 tok/s、ロード 約 21 秒。`tests rollback`・`shifttest`・サーバーのスモークテストはすべて合格（logit 完全一致）。
+- **動かなかったもの**: `Qwen3-4B-Instruct-2507`（v5.5.0 で 5.66GB、v5.4.0 で 5.47GB）。`InferModel` 経由では、デバイスの `hailort_server` が OOM Kill される。原因は、`create_infer_model` が network group ごとに HEF 全体を送り、デバイス側で HEF が 2 つ分確保されること（デバイス RAM 8GB、予約を除いて約 7GB）。同じ HEF が公式の GenAI API（HEF を 1 回だけ送る）では動いたので、HEF 自体は正常。目安として、**このバックエンドの対象は HEF が約 3.5GB 以下のモデル**（Gemma4-E2B の 3.34GB は 2 倍で約 6.7GB となり、ぎりぎり収まる）。
+- Qwen3.5 は公式 HEF が公開されていない。
+- **LoRA は付けられない**: HailoRT の `lora_name` は、HEF にコンパイル済みの別 network group（`<lora_name>__prefill` / `__tbt`）を選ぶだけで、実行時にアダプタを渡す口はない。手元の公式 HEF に LoRA 用の枠もない。LoRA を載せるには DFC での再コンパイルが必要で、DFC 5.3.0 では 1 層もコンパイルできなかった（10.2）。橘ありすのデータ（`arisu_chan_*.jsonl`）による LoRA の作成と装着は、条件に合わないため実施していない。
+
+### 10.4 残っている課題
 - HEF のロード時間が公式値（12.5 秒）より長い（Gemma4: 20.6 秒。ディスク読み込みが支配的）。
-- HEF の二重確保について Hailo へ報告するかどうか（ユーザーの判断）。
+- HEF の二重確保について Hailo へ報告するかどうか（ユーザーの判断）。ホスト側に加え、**デバイス側にも network group ごとの二重確保がある**（10.3）。
 - 状態の保存・復元は未対応（サーバーのプロンプトキャッシュは再処理にフォールバック）。
 
 ## 参考リンク
