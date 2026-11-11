@@ -261,7 +261,51 @@ PoC のコード: `/home/tamai/develop/hailo-llm-poc/`（詳細は同フォル�
 - **ホストメモリが最大のリスク**: ロード時ピーク約 6.9GB、常駐約 4.5GB（8GB の Pi では hailo-ollama との同時利用は現実的でない）。`create_infer_model(path)` のみ H10 で動作し、HEF を丸ごと読む。llama.cpp 統合でも同じ制約を受ける。
 - 詳細は PoC リポジトリ（nayukinet-AI-Lab/hailo-llm-poc）の README。
 
+## 10. 第3段階の結果（2026-11-10〜12）
+
+llama.cpp バックエンド（`LLM_ARCH_HAILO`）として実装し、Issue #3〜#6 と #12 で次のことを確認しました。使い方と制約は `docs/hailo.md` を参照してください。
+
+### 10.1 実現したこと
+| Issue | 内容 | 結果 |
+|---|---|---|
+| #3 | Gemma4-E2B を動かす | HailoRT / ドライバ / FW を 5.5.0 に更新。5.5.0 の前処理（複数のアテンショングループ、sliding window マスク、PLE、パックされた埋め込み）を移植。デコード 5.5 tok/s（公式 5.47）、TTFT 0.46 秒、ロード 約 21 秒、ロード中の空きメモリ最低 約 3.7GB |
+| #4 | サーバーのプロンプトキャッシュ | 状態の復元に失敗しても成功に見え、誤答が出る不具合を修正（保存は 4 バイトのマーカー、復元は必ず失敗として扱い、プロンプトを再処理） |
+| #5 | （不採用） | 「実施しない」としてクローズ |
+| #6 | コンテキストが 2048 を超えても続ける | 中間の削除を仮想履歴に記録し、次の評価で共通プレフィックスまで巻き戻して再 prefill（約 77 tok/s）。編集後の列を最初から評価した結果とビット一致（Qwen2.5 と Gemma4、`shifttest`）。`llama-server --context-shift` で 1100 トークンを 2 回のシフトで生成 |
+
+- ホストメモリ: HEF を 1 回だけ読んで共有するパッチ（`hailo-llm-poc/patches/`）で、ピーク 約 6.9GB → 約 2.4GB（Qwen）、ロード 約 25 秒 → 約 12 秒。
+- システムの hailort を 5.5.0 に揃えた（`/usr/lib/libhailort.so.5.5.0`、`hailortcli`、ヘッダ。deb は 5.3.0 のまま `apt-mark hold`）。`hailo-ollama` も 5.5.0 のライブラリで起動する。退避した 5.3.0 は `~/backup-hailo-5.3.0/`。
+- Gemma4 の構成（HEF から読み取った値）: 2 つのアテンショングループ（sliding: KV 2048・窓 512、full: KV 2048）、トークン埋め込みは 2-bit パックのコードブック（262144×1536）、PLE は 4-bit パック（262144×8960）、出力は uint8 の 8 スライス（各 32768）。
+
+### 10.2 Gemma4-E4B は自作 HEF で動かせるか（Issue #12）
+**結論: 現時点では動かせる見込みが立たない。** 公式の E4B HEF は未公開（`Gemma4-E4B-Instruct.hef` は 404）で、自作の道も閉じていた。
+
+- 公式見解は「Dataflow Compiler は GenAI 非対応、時期未定」（コミュニティ掲示板、2026-05/06）。E4B のコンパイルを試みた報告は複数あるが成功例はない。
+- 試験環境: WSL2（x86_64、32 コア、RAM 46GB、RTX 4070 Ti SUPER 16GB）に、DFC 5.3.0 の Docker イメージを構築。非公式の `l-nmch/hailo-10h-llm-compiler`（MIT、実証は TinyStories-25M のみ）のパイプラインを、監査（ネットワーク・サブプロセス・削除処理なし）のうえで使った。
+- 試験: Gemma4 の寸法の **Llama 型 1 層**（重みはランダム、語彙 32000）。ONNX 出力〜KV-cache 量子化（step 1〜5）は通り、SDK_NATIVE の cosine は 1.0。量子化済み HAR は 5.1GB。**HEF のコンパイル（step 6）が、すべての構成で 25 分〜1 時間強かけて失敗した。**
+
+| 試験 | 寸法（1 層） | 結果 |
+|---|---|---|
+| E4B 寸法（seq 128/prefill 32） | hidden 2560、中間 10240、heads 8、kv 2、head_dim 256 | `__tbt` で L4 容量不足（利用可能 32、必要 37） |
+| 同（64/16） | 同上 | Reshape の入出力ファクタ非対応 |
+| 同（32/8） | 同上 | `Value doesn't fit in field` |
+| E2B 寸法 | hidden 1536、中間 6144、kv 1、head_dim 256（134M） | 分割失敗（`Automri finished with too many resources`） |
+| 標準 head_dim | hidden 2560、heads 20、kv 4、head_dim 128（258M） | 同上 |
+
+- 公式 E2B と同じ寸法の 1 層（134M）すらコンパイルできないので、E4B 固有の問題ではなく、**現状の公開ツールチェーンでは hidden が約 1536 以上の層を扱えない**。コミュニティ版の実証範囲（hidden ≤ 288 が実機で正常、576 以上は精度劣化、24 層で分割エラー）とも整合する。公式の E2B/E4B は社内ツールチェーンで作られていると考えられる。
+- 仮に 1 層が通っても、Gemma4 固有の構造（PLE、KV 共有 18 層、全体アテンション head_dim 512、部分 RoPE、softcapping）は別途の ONNX 出力部と、5.5.0 のランタイム契約（config）の作り込みが要る。
+- デバイス側（Pi 5 の 8GB、HailoRT 5.5.0、前処理）は E2B の実績から E4B にも対応できる見込みで、HEF は 4〜5GB、デコードは 2.5〜3 tok/s 程度と見積もる。
+
+**再開の条件**: 公式の E4B HEF が公開される、または DFC の新版が GenAI/Gemma4 に対応する。公開されたら `hefinfo55` で構造を確認し、E2B と同じ手順でスタブ GGUF を作って試す。
+
+### 10.3 残っている課題
+- HEF のロード時間が公式値（12.5 秒）より長い（Gemma4: 20.6 秒。ディスク読み込みが支配的）。
+- HEF の二重確保について Hailo へ報告するかどうか（ユーザーの判断）。
+- 状態の保存・復元は未対応（サーバーのプロンプトキャッシュは再処理にフォールバック）。
+
 ## 参考リンク
+- Gemma 4 E4B（Hugging Face）: https://huggingface.co/google/gemma-4-E4B-it
+- コミュニティの議論（E4B）: https://community.hailo.ai/t/gemma-4-e4b-4-bit-quantized-model-support/19056
 - HailoRT（ソース）: https://github.com/hailo-ai/hailort （調査に使ったファイルの部分コピー: `/home/tamai/develop/hailort-src/`）
 - hailo-ollama / GenAI Model Zoo: https://github.com/hailo-ai/hailo_model_zoo_genai
 - 公式モデル一覧と性能: https://github.com/hailo-ai/hailo_model_zoo_genai/blob/main/docs/MODELS.rst

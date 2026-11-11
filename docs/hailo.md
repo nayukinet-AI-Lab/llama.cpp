@@ -61,3 +61,4 @@ The Gemma4-E2B HEF (`https://dev-public.hailo.ai/v5.5.0/blob/Gemma4-E2B-Instruct
 - Measured (Pi 5, patched libhailort 5.5.0): ~21 s load, lowest MemAvailable while loading ~3.7 GB, ~5.5 tok/s decode, TTFT ~0.5 s (17-20 tokens).
   Context 2048 (sliding window 512 + full attention). Rollback is bit-exact as with Qwen (`tests rollback` 10/10).
 - Supported: Qwen2.5 and Gemma4-E2B HEFs. Other families are untested.
+- **Gemma4-E4B is not supported**: no official HEF is published, and building one with DFC 5.3.0 failed even for a single layer (also at E2B's dimensions); see section 10 of `docs/hailo-10h-backend-research.md` (Japanese) and Issue #12. If an official HEF appears, the E2B procedure should apply.

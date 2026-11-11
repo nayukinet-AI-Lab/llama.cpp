@@ -64,3 +64,4 @@ Gemma4-E2B の HEF（`https://dev-public.hailo.ai/v5.5.0/blob/Gemma4-E2B-Instruc
 - 実測（Pi 5、パッチ版 libhailort 5.5.0）: ロード約 21 秒、ロード中の空きメモリ最低 約 3.7GB、デコード約 5.5 tok/s、TTFT 約 0.5 秒（17〜20 トークン）。
   コンテキストは 2048（sliding window 512 + 全体）。ロールバックは Qwen と同様にビット一致（`tests rollback` 10/10）。
 - 対応は Qwen2.5 と Gemma4-E2B の HEF です。ほかのモデル系列は未確認です。
+- **Gemma4-E4B は未対応です**: 公式の HEF が未公開で、DFC 5.3.0 による自作は 1 層（E2B と同じ寸法でも）がコンパイルできませんでした（詳細は `docs/hailo-10h-backend-research.md` の第 10 章、Issue #12）。公式 HEF が出れば、E2B と同じ手順で試せる見込みです。
